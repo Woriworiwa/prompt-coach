@@ -30,6 +30,10 @@ import {
   quickFor,
   withSentence,
   rewriteTiming,
+  logLine,
+  logTime,
+  treeHash,
+  withLogLine,
 } from './lib.ts'
 import { REWRITE_EDITABLE, rowsFor } from './ui.ts'
 import { type Edition, parseEdition } from './week.ts'
@@ -2245,5 +2249,45 @@ test('after each Rewrite the pane shows how long it took, whether the cache was 
   expect(JSON.stringify(boxNode(await ui.drawn(), 'draft'))).toContain('Rewritten in')
   await ui.press({ key: 'apply' })
   expect(await ui.find({ text: /^Rewritten in/ })).toBeUndefined()
+  await ui.unmount()
+})
+
+describe('redraw log', () => {
+  test('treeHash is stable for the same tree, differs on a change, and ignores functions', () => {
+    const a = { type: 'Button', props: { key: 'week-write', label: 'Write News 49' } }
+    expect(treeHash(a)).toMatch(/^[0-9a-f]{8}$/)
+    expect(treeHash({ ...a, props: { ...a.props, onPress: () => 1 } })).toBe(treeHash(a))
+    expect(treeHash({ ...a, props: { ...a.props, label: 'Try again' } })).not.toBe(treeHash(a))
+  })
+
+  test('logLine writes the local time as Desktop does, then the fields that have values', () => {
+    const ms = new Date(2026, 11, 4, 11, 55, 43, 7).getTime()
+    expect(logTime(ms)).toBe('2026-12-04 11:55:43.007')
+    expect(logLine(ms, 'render', { cause: 'pollDraft', tab: 'week', cols: undefined, hash: 'ab', note: '' })).toBe(
+      '2026-12-04 11:55:43.007 render cause=pollDraft tab=week hash=ab',
+    )
+  })
+
+  test('withLogLine keeps the newest lines up to the cap', () => {
+    expect(withLogLine(['a', 'b'], 'c', 2)).toEqual(['b', 'c'])
+    expect(withLogLine([], 'a')).toEqual(['a'])
+  })
+})
+
+test('the redraw log notes each draw with its cause and whether it changed, and each press that reached a button (v0.56.0)', async ($, on) => {
+  const { s, clock } = world(on)
+  on('session.id', async () => ({ value: 'abcdef12-3456' }))
+  await $.session.start(START)
+  await $.command.run(coach())
+  const ui = await $.ui.mount(pane('desktop'))
+  await ui.press({ key: 'tab-week' })
+  await ui.drawn()
+  await clock.advance(2500)
+  const [file, text] = [...s.written].find(([path]) => path.endsWith('/redraw-abcdef12.log')) ?? []
+  expect(file).toContain('/plugins/data/')
+  const lines = String(text).trim().split('\n')
+  expect(lines.some(l => / render cause=open tab=coach surface=desktop .*changed=first$/.test(l))).toBe(true)
+  expect(lines.some(l => / press key=tab-week surface=desktop$/.test(l))).toBe(true)
+  expect(lines.some(l => / render cause=tab tab=week .*changed=yes$/.test(l))).toBe(true)
   await ui.unmount()
 })

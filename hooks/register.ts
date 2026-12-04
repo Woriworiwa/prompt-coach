@@ -32,6 +32,9 @@ import {
   withoutChecklist,
   rulesFor,
   rewriteTiming,
+  logLine,
+  treeHash,
+  withLogLine,
 } from './lib.ts'
 import { type ElementCache, type Form, type Mode, type ModelSetting, type RuleGroup, type Tab, type View, type WeekJob, coachPane, withStableButtons, withStableForm } from './ui.ts'
 import {
@@ -194,6 +197,18 @@ let ownRules: string[] = []
 let ownRulesNote: string | undefined
 let ruleGen = 0
 const weekTimers = new Map<string, Timer>()
+/**
+ * The redraw log (v0.56.0): every pane draw with what asked for it and whether
+ * the tree changed, and every press that reached a handler, written to
+ * redraw-<session>.log in the data folder. A press Desktop logs as
+ * `ui_press not handled` is missing here; the draws just before it show which
+ * redraw changed the tree and so gave the button a new handle.
+ */
+let redrawLog: string[] = []
+let redrawCauses: string[] = []
+let redrawFlush: Timer | undefined
+const lastTree = new Map<string, string>()
+const REDRAW_FLUSH_MS = 2000
 
 export const register: Register = (on, options) => {
   rewriteModel = String(options.rewriteModel ?? 'sonnet')
@@ -305,7 +320,17 @@ export const register: Register = (on, options) => {
 
   // Only observes: if it ever fails, the pane still closes.
   on('ui.close', async ($, e, next) => {
-    if (e.id === PANE) closed()
+    if (e.id === PANE) {
+      logRedraw($, await $.clock.now(), 'close')
+      closed()
+    }
+    return next(e)
+  }).catch(($, e, next) => (next.called ? undefined : next(e)))
+
+  // Only observes: a press that reached one of the pane's buttons, for the redraw log. A press on a released
+  // handle never gets here (the engine stops it first), so its absence beside Desktop's log line is the sign.
+  on('ui.press', async ($, e, next) => {
+    if (isPaneOpen) logRedraw($, await $.clock.now(), 'press', { key: e.element, surface: e.surface })
     return next(e)
   }).catch(($, e, next) => (next.called ? undefined : next(e)))
 
@@ -326,7 +351,7 @@ export const register: Register = (on, options) => {
     if (isPaneOpen && result.drop === undefined) {
       if (e.command) draft = ''
       else resetCoach(e.text)
-      $.ui.invalidate('ui.render')
+      redrawPane($, 'submit')
     }
     return result
   })
@@ -386,20 +411,20 @@ export const register: Register = (on, options) => {
       },
       week: weekView($, now),
     }
-    return coachPane(E, view, {
+    const tree = coachPane(E, view, {
       tab: t => {
         tab = t
-        $.ui.invalidate('ui.render')
+        redrawPane($, 'tab')
         // Settings lists every rule file and Omar's own; an update or a hand edit may have changed them.
-        if (t === 'settings') void Promise.all([loadRuleFiles($), loadOwnRules($)]).then(() => $.ui.invalidate('ui.render'))
+        if (t === 'settings') void Promise.all([loadRuleFiles($), loadOwnRules($)]).then(() => redrawPane($, 'rules-loaded'))
       },
       pickRules: file => {
         rulesPick = file
-        $.ui.invalidate('ui.render')
+        redrawPane($)
       },
       toggleRules: group => {
         rulesOpen = rulesOpen.includes(group) ? rulesOpen.filter(g => g !== group) : [...rulesOpen, group]
-        $.ui.invalidate('ui.render')
+        redrawPane($)
       },
       mode: m => setMode($, m),
       analyze: () => analyzeNow($),
@@ -407,7 +432,7 @@ export const register: Register = (on, options) => {
       toggleQuick: index => toggleQuick($, index),
       toggleQuickBox: () => {
         quickOpen = !quickOpen
-        $.ui.invalidate('ui.render')
+        redrawPane($)
       },
       toggleAddition: index => {
         const isAdded = added.includes(index)
@@ -415,18 +440,18 @@ export const register: Register = (on, options) => {
         // Once edited, Add and Remove work on the person's text, not the model's rewrite.
         if (edited !== undefined && s) edited = isAdded ? withoutAddition(edited, s.text) : withAdditions(edited, [s], [0])
         added = isAdded ? added.filter(i => i !== index) : [...added, index]
-        $.ui.invalidate('ui.render')
+        redrawPane($)
       },
       pick: (token, value) => {
         picked = { ...picked, [token]: value }
         if (value !== NO_PICK) removed = removed.filter(t => t !== token)
-        $.ui.invalidate('ui.render')
+        redrawPane($)
       },
       // Each keystroke in the rewrite is only noted, as in the gap fields; Enter redraws.
       editRewrite: value => editRewrite(value),
       submitRewrite: value => {
         editRewrite(value)
-        $.ui.invalidate('ui.render')
+        redrawPane($)
       },
       // Each keystroke is only noted: a redraw per key would replace the field being typed in.
       type: (token, value) => {
@@ -438,7 +463,7 @@ export const register: Register = (on, options) => {
         const hasPick = !!picked[token] && picked[token] !== NO_PICK
         removed = removed.filter(t => t !== token)
         if (!value.trim() && !hasPick) removed = [...removed, token]
-        $.ui.invalidate('ui.render')
+        redrawPane($)
       },
       setModel: (field, value) => setModelSetting($, field, value),
       addRule: typed => addOwnRule($, typed),
@@ -449,33 +474,47 @@ export const register: Register = (on, options) => {
         show: id => {
           weekShown = id
           weekArchive = false
-          $.ui.invalidate('ui.render')
+          redrawPane($)
         },
         openArchive: () => {
           weekArchive = true
-          $.ui.invalidate('ui.render')
+          redrawPane($)
         },
         closeArchive: () => {
           weekArchive = false
-          $.ui.invalidate('ui.render')
+          redrawPane($)
         },
         vote: (id, verdict) => voteOn($, id, verdict),
         typeWhy: (id, text) => noteText($, 'why', id, text),
         submitWhy: (id, text) => saveText($, 'why', id, text),
         toggleTake: id => {
           weekTakes = weekTakes.includes(id) ? weekTakes.filter(x => x !== id) : [...weekTakes, id]
-          $.ui.invalidate('ui.render')
+          redrawPane($)
         },
         typeTake: (id, text) => noteText($, 'take', id, text),
         submitTake: (id, text) => saveText($, 'take', id, text),
         toggleRead: id => toggleRead($, id),
         toggleDetail: id => {
           weekDetails = weekDetails.includes(id) ? weekDetails.filter(x => x !== id) : [...weekDetails, id]
-          $.ui.invalidate('ui.render')
+          redrawPane($)
         },
         askAside: text => askAside($, text),
       },
     }, F)
+    // What asked for this draw ("engine" when the mod didn't: a resize, a reload, the pane shown) and whether it changed.
+    const hash = treeHash(tree)
+    const was = lastTree.get(e.surface)
+    lastTree.set(e.surface, hash)
+    logRedraw($, now, 'render', {
+      cause: redrawCauses.join('+') || 'engine',
+      tab,
+      surface: e.surface,
+      cols: e.viewport?.columns,
+      hash,
+      changed: was === undefined ? 'first' : was === hash ? 'no' : 'yes',
+    })
+    redrawCauses = []
+    return tree
   })
 }
 
@@ -493,11 +532,38 @@ async function openPane($: EngineInterface): Promise<void> {
   draftPoll?.cancel()
   draftPoll = $.clock.every(DRAFT_POLL_MS, () => void pollDraft($))
   if (!opened.isPlaced) $.ui.toast(`The coach pane is open but not shown yet: ${opened.reason}`)
+  redrawPane($, 'open')
+}
+
+/** Asks for a redraw, noting why for the redraw log; `cause` names the suspects, the rest are 'mod'. */
+function redrawPane($: EngineInterface, cause = 'mod'): void {
+  if (!redrawCauses.includes(cause)) redrawCauses = [...redrawCauses, cause]
   $.ui.invalidate('ui.render')
+}
+
+/** Adds a line to the redraw log and writes the file once things go quiet for a moment. */
+function logRedraw($: EngineInterface, now: number, what: string, fields: Record<string, string | number | undefined> = {}): void {
+  redrawLog = withLogLine(redrawLog, logLine(now, what, fields))
+  redrawFlush?.cancel()
+  redrawFlush = $.clock.after(REDRAW_FLUSH_MS, () => void flushRedrawLog($))
+}
+
+/** Writes the whole log to redraw-<session>.log in the data folder; a failure is left alone, as the log is only a diagnostic. */
+async function flushRedrawLog($: EngineInterface): Promise<void> {
+  redrawFlush = undefined
+  try {
+    if (!dataFolder) await loadOwnRules($)
+    if (!dataFolder) return
+    const session = (await $.session.id()).slice(0, 8)
+    await $.fs.write(`${dataFolder}/redraw-${session}.log`, `${redrawLog.join('\n')}\n`)
+  } catch {
+    // Nothing to tell: the pane works without it.
+  }
 }
 
 function closed(): void {
   isPaneOpen = false
+  lastTree.clear()
   quickOpen = false
   buttons.clear()
   pauseTimer?.cancel()
@@ -524,7 +590,7 @@ function noteDraft(text: string): boolean {
 /** The prompt box as it is now: a typed change shows at once and wakes Analyze. */
 async function pollDraft($: EngineInterface): Promise<void> {
   if (isRunning) return
-  if (noteDraft((await $.prompt.read()).text)) $.ui.invalidate('ui.render')
+  if (noteDraft((await $.prompt.read()).text)) redrawPane($, 'pollDraft')
 }
 
 function draftChanged($: EngineInterface, text: string): void {
@@ -547,7 +613,7 @@ async function typingPaused($: EngineInterface): Promise<void> {
     // Quiet about drafts already analyzed or still being typed; say why otherwise.
     if (skip.startsWith('Live limit')) status = skip
   }
-  $.ui.invalidate('ui.render')
+  redrawPane($, 'typingPaused')
 }
 
 async function analyzeNow($: EngineInterface): Promise<void> {
@@ -555,7 +621,7 @@ async function analyzeNow($: EngineInterface): Promise<void> {
   noteDraft(text)
   if (!text.trim()) {
     status = 'Type a draft in the prompt box first.'
-    $.ui.invalidate('ui.render')
+    redrawPane($)
     return
   }
   await analyze($, text)
@@ -567,7 +633,7 @@ async function analyze($: EngineInterface, text: string): Promise<void> {
   await syncModel($)
   status = modelLabel ? `Rewriting for ${modelLabel}…` : 'Rewriting…'
   timing = ''
-  $.ui.invalidate('ui.render')
+  redrawPane($)
   const started = await $.clock.now()
   try {
     const file = rulesFor(model)?.file
@@ -610,7 +676,7 @@ async function analyze($: EngineInterface, text: string): Promise<void> {
     status = `Analysis failed: ${err instanceof Error ? err.message : String(err)}`
   } finally {
     isRunning = false
-    $.ui.invalidate('ui.render')
+    redrawPane($)
   }
 }
 
@@ -671,7 +737,7 @@ async function toggleQuick($: EngineInterface, index: number): Promise<void> {
     const isOn = edited !== undefined ? edited.includes(item.text) : quickOn.includes(item.text)
     if (edited !== undefined) edited = isOn ? withoutAddition(edited, item.text) : withSentence(edited, item.text)
     else quickOn = isOn ? quickOn.filter(t => t !== item.text) : [...quickOn, item.text]
-    $.ui.invalidate('ui.render')
+    redrawPane($)
     return
   }
   const box = (await $.prompt.read()).text
@@ -682,7 +748,7 @@ async function toggleQuick($: EngineInterface, index: number): Promise<void> {
     return
   }
   noteDraft(next)
-  $.ui.invalidate('ui.render')
+  redrawPane($)
 }
 
 /** The gaps to drop: chosen with an empty Enter and still without an answer (an answer typed since wins). */
@@ -700,7 +766,7 @@ async function applyRewrite($: EngineInterface, rewrite: string): Promise<void> 
   if (!filled.isFilled) {
     // No prompt box to write to (a dialog is open), so nothing is sent.
     await copyText($, rewrite)
-    $.ui.invalidate('ui.render')
+    redrawPane($)
     return
   }
   const sent = await $.prompt.submit({ text: rewrite, asUser: true })
@@ -711,7 +777,7 @@ async function applyRewrite($: EngineInterface, rewrite: string): Promise<void> 
     await $.prompt.fill({ text: '', mode: 'replace' })
     resetCoach(rewrite)
   }
-  $.ui.invalidate('ui.render')
+  redrawPane($)
 }
 
 /** The Coach tab back to its start once a prompt is sent: no draft, rewrite, answers, added suggestions or quick lines. */
@@ -736,7 +802,7 @@ async function setMode($: EngineInterface, next: Mode): Promise<void> {
   mode = next
   status = ''
   await $.store.set(STORE.mode, mode)
-  $.ui.invalidate('ui.render')
+  redrawPane($)
   // Turning live on with a draft already typed analyzes it once the pause passes.
   if (mode === 'live' && isPaneOpen) draftChanged($, (await $.prompt.read()).text)
 }
@@ -763,11 +829,11 @@ async function setModelSetting($: EngineInterface, field: ModelSetting, value: s
   } catch (err) {
     settingsReadOnly = err instanceof Error ? err.message : String(err)
   }
-  $.ui.invalidate('ui.render')
+  redrawPane($)
 }
 
 async function pollModel($: EngineInterface): Promise<void> {
-  if (await syncModel($)) $.ui.invalidate('ui.render')
+  if (await syncModel($)) redrawPane($, 'pollModel')
 }
 
 /** Reads the session's model and, when it changed, its label, rules and rules date. True when it changed. */
@@ -871,12 +937,12 @@ async function addOwnRule($: EngineInterface, typed: string): Promise<void> {
   if (ownRules.includes(rule)) ownRulesNote = 'That rule is already in your rules.'
   else await saveOwnRules($, withOwnRule(md, rule), 'Added. It applies from the next analysis.')
   ruleGen += 1
-  $.ui.invalidate('ui.render')
+  redrawPane($)
 }
 
 async function removeOwnRule($: EngineInterface, rule: string): Promise<void> {
   await saveOwnRules($, withoutOwnRule(await loadOwnRules($), rule), 'Removed.')
-  $.ui.invalidate('ui.render')
+  redrawPane($)
 }
 
 async function saveOwnRules($: EngineInterface, md: string, done: string): Promise<void> {
@@ -944,12 +1010,12 @@ async function writeEdition($: EngineInterface, update = false): Promise<void> {
   const week = isoWeek(now)
   if (editions[week.id] && !update) {
     weekShown = week.id
-    $.ui.invalidate('ui.render')
+    redrawPane($)
     return
   }
   const progress = (text: string) => {
     weekJob = { state: 'running', title: week.title, startedAt: now, progress: text, editionId: week.id }
-    $.ui.invalidate('ui.render')
+    redrawPane($)
   }
   const root = $.plugin.root
   try {
@@ -1007,7 +1073,7 @@ async function writeEdition($: EngineInterface, update = false): Promise<void> {
   }
   if (weekJob.state === 'idle') await $.store.delete(STORE.weekJob)
   else await $.store.set(STORE.weekJob, weekJob)
-  $.ui.invalidate('ui.render')
+  redrawPane($)
 }
 
 /** One source page as the writer reads it: its text, or why it couldn't be read (an HTTP error, or no answer in 20 seconds). */
@@ -1058,7 +1124,7 @@ async function applyText($: EngineInterface, kind: 'why' | 'take', id: string, t
   const now = stamp(await $.clock.now())
   const next = kind === 'why' ? setWhy(feedback, ref, text, now) : setTake(feedback, ref, text, now)
   if (next === feedback) {
-    if (redraw) $.ui.invalidate('ui.render')
+    if (redraw) redrawPane($)
     return
   }
   feedback = next
@@ -1068,21 +1134,21 @@ async function applyText($: EngineInterface, kind: 'why' | 'take', id: string, t
 /** Writes all feedback and notes the result under the story: Saving…, then Saved or Not saved with the reason. */
 async function saveFeedback($: EngineInterface, id: string, redraw: boolean): Promise<void> {
   weekSaves = { ...weekSaves, [id]: 'Saving…' }
-  if (redraw) $.ui.invalidate('ui.render')
+  if (redraw) redrawPane($)
   try {
     await $.store.set(STORE.weekFeedback, feedback)
     weekSaves = { ...weekSaves, [id]: 'Saved' }
   } catch (err) {
     weekSaves = { ...weekSaves, [id]: `Not saved: ${message(err)}` }
   }
-  if (redraw) $.ui.invalidate('ui.render')
+  if (redraw) redrawPane($)
 }
 
 async function toggleRead($: EngineInterface, id: string): Promise<void> {
   const { [id]: was, ...rest } = readState
   readState = was ? rest : { ...readState, [id]: true }
   await $.store.set(STORE.weekRead, readState)
-  $.ui.invalidate('ui.render')
+  redrawPane($)
 }
 
 /**

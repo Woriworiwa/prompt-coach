@@ -605,3 +605,44 @@ export function withoutOwnRule(md: string, rule: string): string {
   const at = lines.findIndex(l => /^\s*-\s+(.+?)\s*$/.exec(l)?.[1] === rule)
   return at < 0 ? md : [...lines.slice(0, at), ...lines.slice(at + 1)].join('\n')
 }
+
+// ---- The redraw log (v0.56.0): finds what redraws the pane before a dropped press ----
+
+/** How many lines the redraw log keeps; older ones fall off the top. */
+export const REDRAW_LOG_MAX = 2000
+
+/**
+ * A short hash of a drawn tree, functions left out, so the redraw log shows
+ * whether a redraw changed anything (the engine hands out new press handles
+ * when it did). FNV-1a over the tree's JSON, as 8 hex digits.
+ */
+export function treeHash(tree: unknown): string {
+  const text = JSON.stringify(tree) ?? ''
+  let h = 0x811c9dc5
+  for (let i = 0; i < text.length; i++) {
+    h ^= text.charCodeAt(i)
+    h = Math.imul(h, 0x01000193) >>> 0
+  }
+  return h.toString(16).padStart(8, '0')
+}
+
+/** Local time as Desktop's own log writes it ("2026-12-04 11:55:43"), plus milliseconds. */
+export function logTime(ms: number): string {
+  const d = new Date(ms)
+  const p = (n: number, w = 2) => String(n).padStart(w, '0')
+  return `${d.getFullYear()}-${p(d.getMonth() + 1)}-${p(d.getDate())} ${p(d.getHours())}:${p(d.getMinutes())}:${p(d.getSeconds())}.${p(d.getMilliseconds(), 3)}`
+}
+
+/** One log line: the time, what happened, then each field given as name=value, in order. */
+export function logLine(ms: number, what: string, fields: Record<string, string | number | undefined> = {}): string {
+  const rest = Object.entries(fields)
+    .filter(([, v]) => v !== undefined && v !== '')
+    .map(([k, v]) => `${k}=${v}`)
+  return [logTime(ms), what, ...rest].join(' ')
+}
+
+/** The log with `line` added at the end, keeping the newest `max` lines. */
+export function withLogLine(lines: string[], line: string, max = REDRAW_LOG_MAX): string[] {
+  const next = [...lines, line]
+  return next.length > max ? next.slice(next.length - max) : next
+}

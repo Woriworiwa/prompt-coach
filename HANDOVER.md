@@ -1,4 +1,4 @@
-# Handover: prompt-coach v0.55.0
+# Handover: prompt-coach v0.56.0
 
 prompt-coach is a Claude Code mod (a plugin with a TypeScript hooks module) in `~/projects/prompt-coach`, made for Omar. It's a public git repo on his personal GitHub (made public by Omar on 2026-10-31): https://github.com/Woriworiwa/prompt-coach, branch `main`. The repo's own git config sets his personal identity (Omar Dalgamuni, omar@dalgamuni.me) and a credential helper that takes the `Woriworiwa` token from `gh`. Pushes must never use his work account (`omar-smartarena`, the global git identity and gh's active account), and the repo stays separate from his work repositories. `.claude-plugin/types/` is ignored because the installed Claude Code writes it.
 
@@ -79,7 +79,7 @@ Omar's weekly digest; his spec is the source of `week/edition-prompt.md` and the
 | `hooks/ui.ts` | Pure: the pane's tree (`tabs`, `coachTab`, `ruleList`, `settingsTab`, `weekTab`, `weekArchive`, `storyCard`, `withStableButtons`, `withStableForm`) |
 | `refresh/ROUTINE.md`, `refresh/fingerprints.json`, `scripts/check-sources.mjs` | The weekly rules refresh the cloud routine runs (see What it does now) |
 | `hooks/week.ts` | Pure: News (`newsTitle`, `withNewsTitles`, `parseEdition`, `buildWeekRequest`, `pageText`, `releasesText`, `profilePath`, `archiveRows`, …) |
-| `hooks/*.test.ts` | 143 tests, plus `editTest` (off with the editable rewrite). `coach.test.ts` holds the pane tests; `week.test.ts` the pure Week ones |
+| `hooks/*.test.ts` | 147 tests, plus `editTest` (off with the editable rewrite). `coach.test.ts` holds the pane tests; `week.test.ts` the pure Week ones |
 | `rules/*.md`, `sources.json` | Content, all refreshed from the source pages. Omar's own rules aren't here (see Your rules) |
 | `week/edition-prompt.md`, `week/profile.example.yaml`, `week/sources.json` | The writer's system prompt, the blank profile a new user starts from, and the pages Write fetches (Classmethod times out from here) |
 
@@ -97,7 +97,7 @@ npx -y -p typescript@5.6.3 tsc -p . --noEmit --allowImportingTsExtensions
 claude plugin validate . --strict && claude plugin test .
 ```
 
-Run the second line again with Desktop's bundled binaries, `~/Library/Application Support/Claude/claude-code/<version>/<hash>/claude.app/Contents/MacOS/claude`: whichever versions are there (`ls` the folder; on 2026-10-28 they were 2.1.308 and 2.1.309, and 2.1.299 and 2.1.304 were gone). Desktop refuses the whole module if its version lacks an event. The terminal is on 2.1.312; 2.1.302 is still at `~/.local/share/claude/versions/2.1.302`.
+Run the second line again with Desktop's bundled binaries, `~/Library/Application Support/Claude/claude-code/<version>/<hash>/claude.app/Contents/MacOS/claude`: whichever versions are there (`ls` the folder; on 2026-12-04 they were 2.1.331 and 2.1.334). Desktop refuses the whole module if its version lacks an event. The terminal is on 2.1.316. Since 2.1.331, `validate --strict` also fails on plugin-directory checks (no LICENSE, no icon, a committed `.DS_Store`) and TS5097 on the `.ts` imports; this was so before v0.56.0, and the module still loads. Until Omar decides on those, judge a binary by its module lines and `plugin test`.
 
 ## Rules learned the hard way
 
@@ -134,26 +134,18 @@ Run the second line again with Desktop's bundled binaries, `~/Library/Applicatio
 ## Left to do
 
 **Check in Desktop** (Omar clicks; `/reload-plugins` first):
-- v0.42.0: Settings → General has Rewrite effort (Low, Medium, High); picking High makes the next Rewrite think longer.
-- v0.41.1: the News tab has no Top 3 card; the reading-status card follows the header.
-- v0.41.0: News editions are titled "News NN" (header, Top line, Write and :rewrite buttons, archive), stored W40–W43 were renamed at session start, and Ask in side chat says "the News story".
-- v0.40.2–v0.40.4: Settings → Rules shows only Rules in use, with no Sources list, and General's Show lists its source as its first line; Your rules sits below Rules; the last section is titled News, with News model.
-- v0.40.0: Settings has no Refresh model and no refresh under Rules (Rules in use, then Sources); `/coach refresh` answers with the usage.
-- v0.39.0: the pane shows three tabs, Coach (1), News (2) and Settings (3), with no Analytics; Settings → Rules starts with Rules in use (General and the model, Show/Hide, the model dropdown), then Sources and the refresh; the plugin loads after `/reload-plugins`.
-- v0.55.0 Coach: Append quick instructions sits in its own box under the draft's box (which ends with Send), above the Checklist; presses still add to the prompt box, or to the rewrite once there is one.
-- v0.54.0 Coach: dim "Your draft" and "Rewrite" labels sit above the draft and the rewrite.
-- v0.52.0 Coach: after a Rewrite, a dim line under it reads "Rewritten in N s · cache hit… · N tokens in, M out" (or no cache hit); a second Rewrite within five minutes should say cache hit.
-- v0.51.0 Coach: Send, or Enter in the prompt box, clears the rewrite, Checklist and suggestions; a refused send keeps them.
-- v0.47.0–v0.50.0 Coach: one box holds the draft and Rewrite, then the rewrite, gap questions and suggestions, then Append quick instructions, with Send last.
-- v0.45.0–v0.46.0 Coach: one Quick instructions box, closed with its buttons in a row, Show/Hide at its bottom right; Show puts each sentence beside its button, Hide closes it.
-- v0.37.0 Coach: the quick instruction buttons for your model show above Rewrite; a press adds its line to the prompt box and a second press takes it out; after a Rewrite, a press adds it to the rewrite and Send sends it; Settings → Rules lists the Quick instructions section.
-- v0.36.1 News: backticked code in stories reads clearly (clay, no tan highlight), and the tag line above each title is plain amber.
-- The News changes of v0.30.0–v0.35.0 (versions line, story boxes and padding, Ask in side chat on every story with no toast and paragraphs apart, Rewrite with no confirm that only adds stories, tip sources, the Stitch look): check them together in one pass over the News tab, each in TASKS.md.
-- v0.31.0 Coach: the rewrite shows as a read-only full-width text block again (no editable field); Send sends it as shown.
-- The Coach and Settings layout changes of v0.18.0–v0.29.0 (14 items, each in TASKS.md): check them together, in one pass over the Coach and Settings tabs.
+- v0.56.0: the mod loads, and after `/coach` a `redraw-<session>.log` appears in `~/.claude/plugins/data/prompt-coach-prompt-coach/`.
+- Settings and News changes of v0.39.0–v0.42.0 (each in TASKS.md): three tabs with no Analytics; Settings → Rules shows only Rules in use, Your rules below it, no Refresh model or refresh, the last section titled News; General has Rewrite effort; editions titled "News NN" (W40–W43 renamed), no Top 3 card.
+- Coach changes of v0.37.0–v0.55.0 (each in TASKS.md), in one pass: quick instruction buttons (a press adds or removes its line, in the prompt box or the rewrite), their own box under the draft's box with Show/Hide; the draft's box holds draft, Rewrite, rewrite, gap questions and suggestions, Send last; "Your draft" and "Rewrite" labels; the timing line after a Rewrite (cache hit on a second Rewrite within five minutes); Send or Enter clears the Coach tab, a refused send keeps it.
+- Older changes, each in TASKS.md, checked together: News v0.30.0–v0.36.1 (versions line, story boxes, Ask in side chat, Rewrite that only adds stories, tip sources, the Stitch look, clay code), Coach v0.31.0 (read-only rewrite block), and the Coach and Settings layout of v0.18.0–v0.29.0.
 - Week tab: Archive lists W42, W41 and W40 with their counts, Open shows each one, and Back returns. Write shows its progress and an edition arrives with links that open. Votes, reasons and takes survive closing and reopening the pane. Mark read updates the counts. Ask in side chat puts `/btw …` in the prompt box and Enter opens the side chat. Also how good the stories are from index pages alone.
 - Coach: Send submits; changing a model under Settings saves it (the reload after it may reset an open analysis); the gap dropdowns and fields work, including Enter in an empty field; the ⓘ hover reveal (Omar said he'd test this himself); an Analyze on a reply such as "go with option 2" uses Claude's last reply; the colors look right overall.
 - The weekly refresh task (`prompt-coach-rules-refresh`, created 2026-10-31, saved in Auto mode): its first run, Monday 2026-11-02 10:05, should end in "No source page changed" with no commit; later, read its first PR against the pages before merging. If Auto mode's classifier stops its push or `gh pr create`, the run report says so.
+
+**Open bug: dropped presses** (looked into 2026-12-04). Desktop's log has 18 `ui_press not handled` for prompt-coach since 2026-10-21 (`analyze`, `week-write`, `week-redo`, `rewrite-all`); on 2026-12-04 the first Write press after `/coach` was dropped in two worktree sessions mid-turn (11:55, 12:03). Skipped weeks play no part: Write always writes the current ISO week.
+- Mechanism (engine 2.1.334's notes and code): "a redraw that changed anything hands out new handles" and releases the old ones; a press on a released handle stops in the engine ("nothing ran") before any `ui.press` hook, so a mod can't catch it by key. `withStableButtons` keeps the element, not its handle.
+- v0.56.0 logs it: `redrawPane($, cause)` (every invalidate goes through it; named causes `open`, `tab`, `rules-loaded`, `pollDraft`, `pollModel`, `typingPaused`, `submit`, else `mod`; a draw the mod didn't ask for is `engine`), each draw logged with tab, width, `treeHash` and changed yes/no/first, each press that reached a button logged by a `ui.press` observer. Written 2 s after the last line to `<data folder>/redraw-<first 8 of session id>.log`, newest 2,000 lines.
+- Next: after Omar sees a dropped press, match Desktop's log time to the redraw log: the draw with `changed=yes` just before it, with no `press` line at that time, names the cause to cut. Remove the log once fixed.
 
 **Planned, not started** (Omar's ideas, 2026-11-02; not to be worked on until he says):
 1. Research prompt styles: how other people write prompts, for example conversational versus structured.
