@@ -1,4 +1,4 @@
-# Handover: prompt-coach v0.56.0
+# Handover: prompt-coach v0.56.1
 
 prompt-coach is a Claude Code mod (a plugin with a TypeScript hooks module) in `~/projects/prompt-coach`, made for Omar. It's a public git repo on his personal GitHub (made public by Omar on 2026-10-31): https://github.com/Woriworiwa/prompt-coach, branch `main`. The repo's own git config sets his personal identity (Omar Dalgamuni, omar@dalgamuni.me) and a credential helper that takes the `Woriworiwa` token from `gh`. Pushes must never use his work account (`omar-smartarena`, the global git identity and gh's active account), and the repo stays separate from his work repositories. `.claude-plugin/types/` is ignored because the installed Claude Code writes it.
 
